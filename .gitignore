@@ -1,0 +1,29 @@
+# Secrets — NEVER commit
+.env
+
+# Model weights — large binary files
+backend/model/*.pt
+backend/model/*.pth
+
+# Database backups
+database/backups/
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.egg-info/
+.pytest_cache/
+venv/
+.venv/
+
+# Node
+ui/node_modules/
+ui/build/
+
+# Docker
+*.log
+
+# OS
+.DS_Store
+Thumbs.db

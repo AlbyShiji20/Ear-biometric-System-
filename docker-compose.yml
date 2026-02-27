@@ -1,0 +1,109 @@
+version: "3.9"
+
+services:
+
+  # ── NGINX REVERSE PROXY ────────────────────────────────────────
+  nginx:
+    build: ./nginx
+    ports:
+      - "80:80"
+      - "443:443"
+    depends_on:
+      - backend
+      - admin
+      - ui
+    networks:
+      - ear_net
+    restart: unless-stopped
+
+  # ── USER INTERFACE (React + Nginx) ─────────────────────────────
+  ui:
+    build: ./ui
+    environment:
+      - REACT_APP_API_URL=/api
+      - REACT_APP_WS_URL=ws://localhost/ws
+    networks:
+      - ear_net
+    restart: unless-stopped
+
+  # ── ML BACKEND ENGINE ──────────────────────────────────────────
+  backend:
+    build: ./backend
+    environment:
+      - DATABASE_URL=postgresql://ear_user:${DB_PASS}@postgres:5432/ear_db
+      - REDIS_URL=redis://redis:6379
+      - SECRET_KEY=${SECRET_KEY}
+      - CONF_THRESHOLD=0.82
+      - ENROLL_SAMPLES=20
+      - YOLO_MODEL_PATH=model/yolo_detector.pt
+    volumes:
+      - ./backend/model:/app/model:ro   # YOLO weights (read-only mount)
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    networks:
+      - ear_net
+    restart: unless-stopped
+    # ── GPU support (remove if no NVIDIA GPU) ──────────────────
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: 1
+    #           capabilities: [gpu]
+
+  # ── ADMIN MODULE ───────────────────────────────────────────────
+  admin:
+    build: ./admin
+    environment:
+      - DATABASE_URL=postgresql://ear_user:${DB_PASS}@postgres:5432/ear_db
+      - ADMIN_SECRET=${ADMIN_SECRET}
+      - BACKUP_PATH=/backups
+    volumes:
+      - ./database/backups:/backups
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - ear_net
+    restart: unless-stopped
+
+  # ── POSTGRESQL ─────────────────────────────────────────────────
+  postgres:
+    image: postgres:15-alpine
+    environment:
+      - POSTGRES_DB=ear_db
+      - POSTGRES_USER=ear_user
+      - POSTGRES_PASSWORD=${DB_PASS}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./database/init.sql:/docker-entrypoint-initdb.d/init.sql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ear_user -d ear_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - ear_net
+    restart: unless-stopped
+
+  # ── REDIS (session cache + rate limit) ────────────────────────
+  redis:
+    image: redis:7-alpine
+    command: redis-server --maxmemory 256mb --maxmemory-policy allkeys-lru
+    volumes:
+      - redis_data:/data
+    networks:
+      - ear_net
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+  redis_data:
+
+networks:
+  ear_net:
+    driver: bridge
