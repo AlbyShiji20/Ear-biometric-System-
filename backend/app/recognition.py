@@ -1,7 +1,7 @@
 # backend/app/recognition.py
 import numpy as np, os
 
-CONF_THRESHOLD = float(os.getenv("CONF_THRESHOLD", "0.82"))
+CONF_THRESHOLD = float(os.getenv("CONF_THRESHOLD", "0.85"))
 
 
 def cosine_similarity(a: np.ndarray, b: np.ndarray) -> float:

@@ -1,0 +1,1089 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Ear Biometric System — Production Architecture</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&family=DM+Sans:wght@300;400;600;700&display=swap');
+
+  :root {
+    --bg: #0a0e1a;
+    --surface: #111827;
+    --border: #1e2d45;
+    --accent: #00d4ff;
+    --accent2: #7c3aed;
+    --accent3: #10b981;
+    --warn: #f59e0b;
+    --text: #e2e8f0;
+    --muted: #64748b;
+    --ui-layer: #1a6b8a;
+    --admin-layer: #5b21b6;
+    --db-layer: #065f46;
+    --backend: #1e3a5f;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: 'DM Sans', sans-serif;
+    min-height: 100vh;
+    overflow-x: hidden;
+  }
+
+  /* Background grid */
+  body::before {
+    content: '';
+    position: fixed;
+    inset: 0;
+    background-image:
+      linear-gradient(rgba(0,212,255,0.03) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(0,212,255,0.03) 1px, transparent 1px);
+    background-size: 40px 40px;
+    pointer-events: none;
+    z-index: 0;
+  }
+
+  .container {
+    max-width: 1200px;
+    margin: 0 auto;
+    padding: 40px 24px;
+    position: relative;
+    z-index: 1;
+  }
+
+  /* Header */
+  .header {
+    text-align: center;
+    margin-bottom: 48px;
+  }
+
+  .badge {
+    display: inline-block;
+    font-family: 'Space Mono', monospace;
+    font-size: 11px;
+    color: var(--accent);
+    border: 1px solid var(--accent);
+    padding: 4px 12px;
+    border-radius: 2px;
+    letter-spacing: 0.15em;
+    text-transform: uppercase;
+    margin-bottom: 16px;
+    animation: pulse-border 2s ease-in-out infinite;
+  }
+
+  @keyframes pulse-border {
+    0%, 100% { box-shadow: 0 0 0 0 rgba(0,212,255,0); }
+    50% { box-shadow: 0 0 12px rgba(0,212,255,0.3); }
+  }
+
+  h1 {
+    font-size: clamp(28px, 4vw, 48px);
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    background: linear-gradient(135deg, #fff 0%, var(--accent) 60%, var(--accent2) 100%);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    margin-bottom: 12px;
+  }
+
+  .subtitle {
+    color: var(--muted);
+    font-size: 16px;
+    font-weight: 300;
+  }
+
+  /* Tabs */
+  .tabs {
+    display: flex;
+    gap: 4px;
+    margin-bottom: 32px;
+    background: var(--surface);
+    padding: 4px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    overflow-x: auto;
+  }
+
+  .tab {
+    flex: 1;
+    min-width: 120px;
+    padding: 10px 16px;
+    border: none;
+    background: transparent;
+    color: var(--muted);
+    font-family: 'DM Sans', sans-serif;
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+    border-radius: 6px;
+    transition: all 0.2s;
+    white-space: nowrap;
+  }
+
+  .tab.active {
+    background: var(--border);
+    color: var(--accent);
+  }
+
+  .tab:hover:not(.active) { color: var(--text); }
+
+  .panel { display: none; }
+  .panel.active { display: block; animation: fadeIn 0.3s ease; }
+
+  @keyframes fadeIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
+
+  /* ===================== ARCHITECTURE DIAGRAM ===================== */
+  .arch-diagram {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .layer {
+    border-radius: 12px;
+    border: 1px solid;
+    overflow: hidden;
+    transition: transform 0.2s, box-shadow 0.2s;
+  }
+
+  .layer:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 8px 32px rgba(0,0,0,0.4);
+  }
+
+  .layer-header {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 14px 20px;
+    cursor: pointer;
+    user-select: none;
+  }
+
+  .layer-icon {
+    font-size: 20px;
+    width: 36px;
+    height: 36px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 8px;
+  }
+
+  .layer-title {
+    font-weight: 700;
+    font-size: 15px;
+    letter-spacing: 0.02em;
+  }
+
+  .layer-subtitle {
+    font-size: 12px;
+    opacity: 0.7;
+    font-weight: 300;
+  }
+
+  .layer-arrow {
+    margin-left: auto;
+    transition: transform 0.3s;
+    font-size: 12px;
+    opacity: 0.6;
+  }
+
+  .layer.open .layer-arrow { transform: rotate(180deg); }
+
+  .layer-body {
+    display: none;
+    padding: 0 20px 20px;
+  }
+
+  .layer.open .layer-body { display: block; }
+
+  /* UI Layer */
+  .layer-ui { border-color: #0e9cc7; background: linear-gradient(135deg, #0a1929 0%, #0d2035 100%); }
+  .layer-ui .layer-header { border-bottom: 1px solid #0e3d5e; }
+  .layer-ui .layer-icon { background: rgba(0,212,255,0.15); }
+  .layer-ui .layer-title { color: var(--accent); }
+
+  /* Admin Layer */
+  .layer-admin { border-color: #6d28d9; background: linear-gradient(135deg, #0f0a1e 0%, #1a0f30 100%); }
+  .layer-admin .layer-header { border-bottom: 1px solid #2d1a5e; }
+  .layer-admin .layer-icon { background: rgba(124,58,237,0.15); }
+  .layer-admin .layer-title { color: #a78bfa; }
+
+  /* Backend Layer */
+  .layer-backend { border-color: #1d4ed8; background: linear-gradient(135deg, #0a0f1e 0%, #0d1930 100%); }
+  .layer-backend .layer-header { border-bottom: 1px solid #1e3a6e; }
+  .layer-backend .layer-icon { background: rgba(29,78,216,0.15); }
+  .layer-backend .layer-title { color: #60a5fa; }
+
+  /* DB Layer */
+  .layer-db { border-color: #059669; background: linear-gradient(135deg, #0a1a14 0%, #0d2018 100%); }
+  .layer-db .layer-header { border-bottom: 1px solid #0e4030; }
+  .layer-db .layer-icon { background: rgba(16,185,129,0.15); }
+  .layer-db .layer-title { color: var(--accent3); }
+
+  /* Infra Layer */
+  .layer-infra { border-color: #d97706; background: linear-gradient(135deg, #1a1200 0%, #241900 100%); }
+  .layer-infra .layer-header { border-bottom: 1px solid #5e3d00; }
+  .layer-infra .layer-icon { background: rgba(245,158,11,0.15); }
+  .layer-infra .layer-title { color: var(--warn); }
+
+  /* Service Grid */
+  .services {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    gap: 10px;
+    margin-top: 4px;
+  }
+
+  .service {
+    background: rgba(255,255,255,0.04);
+    border: 1px solid rgba(255,255,255,0.08);
+    border-radius: 8px;
+    padding: 12px 14px;
+    transition: all 0.2s;
+    cursor: default;
+  }
+
+  .service:hover {
+    background: rgba(255,255,255,0.08);
+    border-color: rgba(255,255,255,0.15);
+    transform: scale(1.02);
+  }
+
+  .service-name {
+    font-family: 'Space Mono', monospace;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    margin-bottom: 4px;
+  }
+
+  .service-desc { font-size: 11px; color: var(--muted); line-height: 1.4; }
+
+  .port-badge {
+    display: inline-block;
+    font-family: 'Space Mono', monospace;
+    font-size: 9px;
+    padding: 1px 6px;
+    border-radius: 3px;
+    margin-top: 6px;
+    background: rgba(0,0,0,0.3);
+    color: var(--muted);
+  }
+
+  /* Arrows between layers */
+  .flow-arrow {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    color: var(--muted);
+    font-size: 11px;
+    font-family: 'Space Mono', monospace;
+    padding: 4px 0;
+    letter-spacing: 0.05em;
+  }
+
+  .flow-arrow::before, .flow-arrow::after {
+    content: '';
+    flex: 1;
+    height: 1px;
+    background: linear-gradient(90deg, transparent, var(--border));
+  }
+
+  .flow-arrow::after {
+    background: linear-gradient(90deg, var(--border), transparent);
+  }
+
+  /* ===================== FILE TREE ===================== */
+  .file-tree {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 24px;
+    font-family: 'Space Mono', monospace;
+    font-size: 13px;
+    line-height: 2;
+  }
+
+  .tree-root { color: var(--accent); font-weight: 700; font-size: 14px; }
+  .tree-dir { color: #60a5fa; }
+  .tree-file { color: var(--text); }
+  .tree-file.yaml { color: #fbbf24; }
+  .tree-file.py { color: #34d399; }
+  .tree-file.env { color: #f472b6; }
+  .tree-file.dockerfile { color: #fb923c; }
+  .tree-comment { color: var(--muted); font-size: 11px; }
+
+  /* ===================== CODE BLOCKS ===================== */
+  .code-section { margin-bottom: 24px; }
+  .code-label {
+    font-family: 'Space Mono', monospace;
+    font-size: 11px;
+    color: var(--muted);
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    margin-bottom: 8px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .code-label::after { content: ''; flex: 1; height: 1px; background: var(--border); }
+
+  pre {
+    background: #0d1117;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 16px 20px;
+    overflow-x: auto;
+    font-family: 'Space Mono', monospace;
+    font-size: 12px;
+    line-height: 1.7;
+    color: #e6edf3;
+    position: relative;
+  }
+
+  .copy-btn {
+    position: absolute;
+    top: 10px;
+    right: 10px;
+    background: var(--border);
+    border: none;
+    color: var(--muted);
+    font-family: 'Space Mono', monospace;
+    font-size: 10px;
+    padding: 4px 10px;
+    border-radius: 4px;
+    cursor: pointer;
+    transition: all 0.2s;
+  }
+
+  .copy-btn:hover { background: var(--accent); color: #000; }
+
+  .kw { color: #ff7b72; }
+  .str { color: #a5d6ff; }
+  .cm { color: #8b949e; font-style: italic; }
+  .num { color: #79c0ff; }
+  .var { color: #ffa657; }
+  .fn { color: #d2a8ff; }
+
+  /* ===================== CHECKLIST ===================== */
+  .checklist { display: flex; flex-direction: column; gap: 8px; }
+
+  .check-group { margin-bottom: 16px; }
+  .check-group-title {
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--muted);
+    margin-bottom: 10px;
+  }
+
+  .check-item {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    padding: 12px 16px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    cursor: pointer;
+    transition: all 0.2s;
+    user-select: none;
+  }
+
+  .check-item:hover { border-color: rgba(255,255,255,0.2); }
+  .check-item.done { opacity: 0.6; }
+  .check-item.done .check-box { background: var(--accent3); border-color: var(--accent3); }
+  .check-item.done .check-text { text-decoration: line-through; color: var(--muted); }
+
+  .check-box {
+    width: 18px;
+    height: 18px;
+    border: 2px solid var(--muted);
+    border-radius: 4px;
+    flex-shrink: 0;
+    margin-top: 1px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 11px;
+    transition: all 0.2s;
+  }
+
+  .check-text { font-size: 14px; }
+  .check-sub { font-size: 11px; color: var(--muted); margin-top: 2px; }
+  .check-tag {
+    margin-left: auto;
+    font-family: 'Space Mono', monospace;
+    font-size: 9px;
+    padding: 2px 8px;
+    border-radius: 3px;
+    flex-shrink: 0;
+  }
+
+  .tag-critical { background: rgba(239,68,68,0.15); color: #f87171; border: 1px solid rgba(239,68,68,0.3); }
+  .tag-high { background: rgba(245,158,11,0.15); color: #fbbf24; border: 1px solid rgba(245,158,11,0.3); }
+  .tag-med { background: rgba(59,130,246,0.15); color: #60a5fa; border: 1px solid rgba(59,130,246,0.3); }
+
+  /* Progress */
+  .progress-bar {
+    height: 3px;
+    background: var(--border);
+    border-radius: 2px;
+    margin-bottom: 32px;
+    overflow: hidden;
+  }
+
+  .progress-fill {
+    height: 100%;
+    background: linear-gradient(90deg, var(--accent), var(--accent2));
+    border-radius: 2px;
+    transition: width 0.4s ease;
+  }
+
+  .progress-label {
+    display: flex;
+    justify-content: space-between;
+    font-size: 12px;
+    color: var(--muted);
+    margin-bottom: 8px;
+    font-family: 'Space Mono', monospace;
+  }
+</style>
+</head>
+<body>
+<div class="container">
+
+  <div class="header">
+    <div class="badge">🔬 Production System Design</div>
+    <h1>Ear Biometric Recognition</h1>
+    <p class="subtitle">3-Layer Docker Architecture · UI · Admin · Database</p>
+  </div>
+
+  <div class="tabs">
+    <button class="tab active" onclick="showTab('arch')">🏗 Architecture</button>
+    <button class="tab" onclick="showTab('files')">📁 File Structure</button>
+    <button class="tab" onclick="showTab('compose')">🐳 Docker Compose</button>
+    <button class="tab" onclick="showTab('checklist')">✅ Deploy Checklist</button>
+  </div>
+
+  <!-- ===================== ARCHITECTURE PANEL ===================== -->
+  <div class="panel active" id="tab-arch">
+    <div class="arch-diagram">
+
+      <!-- UI Layer -->
+      <div class="layer layer-ui open" onclick="toggleLayer(this)">
+        <div class="layer-header">
+          <div class="layer-icon">🖥</div>
+          <div>
+            <div class="layer-title">LAYER 1 — USER INTERFACE</div>
+            <div class="layer-subtitle">React + Nginx · Port 3000</div>
+          </div>
+          <div class="layer-arrow">▼</div>
+        </div>
+        <div class="layer-body">
+          <div class="services">
+            <div class="service">
+              <div class="service-name" style="color:#00d4ff">📷 Live Camera Feed</div>
+              <div class="service-desc">WebRTC stream with real-time bounding box overlays from WebSocket</div>
+              <div class="port-badge">ws://backend:8000/ws</div>
+            </div>
+            <div class="service">
+              <div class="service-name" style="color:#00d4ff">👤 Enrollment UI</div>
+              <div class="service-desc">Capture 20 samples via webcam, submit to API for registration</div>
+              <div class="port-badge">POST /api/enroll</div>
+            </div>
+            <div class="service">
+              <div class="service-name" style="color:#00d4ff">📊 Recognition Log</div>
+              <div class="service-desc">Live table of detections with name, score, timestamp</div>
+              <div class="port-badge">GET /api/logs</div>
+            </div>
+            <div class="service">
+              <div class="service-name" style="color:#00d4ff">🔑 Auth Gate</div>
+              <div class="service-desc">JWT login/logout, token stored in memory (no localStorage)</div>
+              <div class="port-badge">POST /api/auth/login</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="flow-arrow">REST API · JWT Auth · WebSocket</div>
+
+      <!-- Admin Layer -->
+      <div class="layer layer-admin open" onclick="toggleLayer(this)">
+        <div class="layer-header">
+          <div class="layer-icon">⚙️</div>
+          <div>
+            <div class="layer-title">LAYER 2 — ADMIN MODULE</div>
+            <div class="layer-subtitle">FastAPI · Port 8001 · Internal only</div>
+          </div>
+          <div class="layer-arrow">▼</div>
+        </div>
+        <div class="layer-body">
+          <div class="services">
+            <div class="service">
+              <div class="service-name" style="color:#a78bfa">👥 User Management</div>
+              <div class="service-desc">Create/disable users, assign roles (admin, viewer, operator)</div>
+              <div class="port-badge">GET /admin/users</div>
+            </div>
+            <div class="service">
+              <div class="service-name" style="color:#a78bfa">🧬 Embedding Manager</div>
+              <div class="service-desc">View, delete, re-enroll ear profiles from database</div>
+              <div class="port-badge">DELETE /admin/embeddings/{id}</div>
+            </div>
+            <div class="service">
+              <div class="service-name" style="color:#a78bfa">📈 Analytics</div>
+              <div class="service-desc">Confidence score trends, recognition rates, daily stats</div>
+              <div class="port-badge">GET /admin/analytics</div>
+            </div>
+            <div class="service">
+              <div class="service-name" style="color:#a78bfa">🔧 System Config</div>
+              <div class="service-desc">Adjust CONF_THRESHOLD, ENROLL_SAMPLES live without restart</div>
+              <div class="port-badge">PATCH /admin/config</div>
+            </div>
+            <div class="service">
+              <div class="service-name" style="color:#a78bfa">📋 Audit Logs</div>
+              <div class="service-desc">All enrollment and recognition events with actor tracking</div>
+              <div class="port-badge">GET /admin/audit</div>
+            </div>
+            <div class="service">
+              <div class="service-name" style="color:#a78bfa">💾 DB Backup</div>
+              <div class="service-desc">Trigger manual backup, schedule automated exports</div>
+              <div class="port-badge">POST /admin/backup</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="flow-arrow">ML Inference · Embedding Storage · SQLAlchemy ORM</div>
+
+      <!-- Backend Engine -->
+      <div class="layer layer-backend open" onclick="toggleLayer(this)">
+        <div class="layer-header">
+          <div class="layer-icon">🧠</div>
+          <div>
+            <div class="layer-title">BACKEND ENGINE — ML CORE</div>
+            <div class="layer-subtitle">FastAPI + PyTorch · Port 8000</div>
+          </div>
+          <div class="layer-arrow">▼</div>
+        </div>
+        <div class="layer-body">
+          <div class="services">
+            <div class="service">
+              <div class="service-name" style="color:#60a5fa">🎯 YOLO Detector</div>
+              <div class="service-desc">YOLOv8 ear detection, GPU/CPU adaptive</div>
+              <div class="port-badge">yolo_detector.pt</div>
+            </div>
+            <div class="service">
+              <div class="service-name" style="color:#60a5fa">🔬 ResNet50 Embedder</div>
+              <div class="service-desc">2048-dim embeddings, L2 normalized, cosine similarity</div>
+              <div class="port-badge">CONF=0.82</div>
+            </div>
+            <div class="service">
+              <div class="service-name" style="color:#60a5fa">🌐 WebSocket Stream</div>
+              <div class="service-desc">Real-time frame → detect → recognize → push results</div>
+              <div class="port-badge">ws://:8000/ws/stream</div>
+            </div>
+            <div class="service">
+              <div class="service-name" style="color:#60a5fa">🔄 REST API</div>
+              <div class="service-desc">Enroll, recognize, health check, config endpoints</div>
+              <div class="port-badge">FastAPI + Uvicorn</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="flow-arrow">SQLAlchemy · Async · Connection Pool</div>
+
+      <!-- DB Layer -->
+      <div class="layer layer-db open" onclick="toggleLayer(this)">
+        <div class="layer-header">
+          <div class="layer-icon">🗄</div>
+          <div>
+            <div class="layer-title">LAYER 3 — DATABASE</div>
+            <div class="layer-subtitle">PostgreSQL + Redis · Ports 5432 / 6379</div>
+          </div>
+          <div class="layer-arrow">▼</div>
+        </div>
+        <div class="layer-body">
+          <div class="services">
+            <div class="service">
+              <div class="service-name" style="color:#10b981">🐘 PostgreSQL</div>
+              <div class="service-desc">embeddings, users, audit_logs, recognition_events — replaces SQLite</div>
+              <div class="port-badge">:5432</div>
+            </div>
+            <div class="service">
+              <div class="service-name" style="color:#10b981">⚡ Redis Cache</div>
+              <div class="service-desc">Session tokens, embedding cache, rate limiting, pub/sub for WebSocket</div>
+              <div class="port-badge">:6379</div>
+            </div>
+            <div class="service">
+              <div class="service-name" style="color:#10b981">📁 Volume Mounts</div>
+              <div class="service-desc">YOLO model, ResNet weights, PostgreSQL data — all persisted</div>
+              <div class="port-badge">docker volumes</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="flow-arrow">Docker Network · Internal Bridge</div>
+
+      <!-- Infra Layer -->
+      <div class="layer layer-infra" onclick="toggleLayer(this)">
+        <div class="layer-header">
+          <div class="layer-icon">🔒</div>
+          <div>
+            <div class="layer-title">INFRASTRUCTURE — NGINX REVERSE PROXY</div>
+            <div class="layer-subtitle">Port 80/443 · Single entry point</div>
+          </div>
+          <div class="layer-arrow">▼</div>
+        </div>
+        <div class="layer-body">
+          <div class="services">
+            <div class="service">
+              <div class="service-name" style="color:#fbbf24">🛡 Nginx Gateway</div>
+              <div class="service-desc">Routes /api/ → backend:8000, /admin/ → admin:8001, / → ui:3000</div>
+              <div class="port-badge">:80 → :443</div>
+            </div>
+            <div class="service">
+              <div class="service-name" style="color:#fbbf24">🔐 TLS Termination</div>
+              <div class="service-desc">SSL/TLS with Let's Encrypt or self-signed certs in dev</div>
+              <div class="port-badge">HTTPS</div>
+            </div>
+            <div class="service">
+              <div class="service-name" style="color:#fbbf24">🚦 Rate Limiting</div>
+              <div class="service-desc">10 req/s on /api/recognize, 2 req/s on /api/enroll</div>
+              <div class="port-badge">limit_req</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+    </div>
+  </div>
+
+  <!-- ===================== FILE STRUCTURE PANEL ===================== -->
+  <div class="panel" id="tab-files">
+    <div class="file-tree">
+<pre style="background:transparent; border:none; padding:0; font-size:13px;">
+<span class="tree-root">ear-biometric-system/</span>
+├── <span class="tree-file yaml">docker-compose.yml</span>           <span class="tree-comment"># Orchestrates all services</span>
+├── <span class="tree-file env">.env</span>                           <span class="tree-comment"># Secrets (never commit!)</span>
+├── <span class="tree-file env">.env.example</span>
+│
+├── <span class="tree-dir">nginx/</span>
+│   ├── <span class="tree-file dockerfile">Dockerfile</span>
+│   └── <span class="tree-file">nginx.conf</span>               <span class="tree-comment"># Reverse proxy + rate limit</span>
+│
+├── <span class="tree-dir">backend/</span>                         <span class="tree-comment"># ML Core (refactored from your script)</span>
+│   ├── <span class="tree-file dockerfile">Dockerfile</span>
+│   ├── <span class="tree-file">requirements.txt</span>
+│   ├── <span class="tree-dir">app/</span>
+│   │   ├── <span class="tree-file py">main.py</span>              <span class="tree-comment"># FastAPI app entrypoint</span>
+│   │   ├── <span class="tree-file py">models.py</span>            <span class="tree-comment"># YOLO + ResNet50 loaders</span>
+│   │   ├── <span class="tree-file py">recognition.py</span>       <span class="tree-comment"># extract_embedding, recognize()</span>
+│   │   ├── <span class="tree-file py">database.py</span>          <span class="tree-comment"># SQLAlchemy + PostgreSQL</span>
+│   │   ├── <span class="tree-file py">schemas.py</span>           <span class="tree-comment"># Pydantic request/response models</span>
+│   │   ├── <span class="tree-file py">auth.py</span>              <span class="tree-comment"># JWT token logic</span>
+│   │   ├── <span class="tree-file py">websocket.py</span>         <span class="tree-comment"># Real-time stream handler</span>
+│   │   └── <span class="tree-dir">routers/</span>
+│   │       ├── <span class="tree-file py">enroll.py</span>
+│   │       ├── <span class="tree-file py">recognize.py</span>
+│   │       └── <span class="tree-file py">health.py</span>
+│   └── <span class="tree-dir">model/</span>                   <span class="tree-comment"># Mount as Docker volume</span>
+│       └── <span class="tree-file">yolo_detector.pt</span>
+│
+├── <span class="tree-dir">admin/</span>                           <span class="tree-comment"># Admin Module (separate FastAPI)</span>
+│   ├── <span class="tree-file dockerfile">Dockerfile</span>
+│   ├── <span class="tree-file">requirements.txt</span>
+│   └── <span class="tree-dir">app/</span>
+│       ├── <span class="tree-file py">main.py</span>
+│       ├── <span class="tree-file py">users.py</span>             <span class="tree-comment"># User CRUD + roles</span>
+│       ├── <span class="tree-file py">embeddings.py</span>        <span class="tree-comment"># View/delete ear profiles</span>
+│       ├── <span class="tree-file py">analytics.py</span>         <span class="tree-comment"># Stats and trends</span>
+│       ├── <span class="tree-file py">config.py</span>            <span class="tree-comment"># Live system config changes</span>
+│       └── <span class="tree-file py">backup.py</span>            <span class="tree-comment"># DB export/backup</span>
+│
+├── <span class="tree-dir">ui/</span>                              <span class="tree-comment"># React Frontend</span>
+│   ├── <span class="tree-file dockerfile">Dockerfile</span>
+│   ├── <span class="tree-file">package.json</span>
+│   └── <span class="tree-dir">src/</span>
+│       ├── <span class="tree-file py">App.jsx</span>
+│       ├── <span class="tree-dir">pages/</span>
+│       │   ├── <span class="tree-file">Dashboard.jsx</span>        <span class="tree-comment"># Live camera + log</span>
+│       │   ├── <span class="tree-file">Enroll.jsx</span>           <span class="tree-comment"># Enrollment wizard</span>
+│       │   └── <span class="tree-file">Login.jsx</span>
+│       └── <span class="tree-dir">components/</span>
+│           ├── <span class="tree-file">VideoStream.jsx</span>      <span class="tree-comment"># WebSocket camera feed</span>
+│           └── <span class="tree-file">RecognitionLog.jsx</span>
+│
+└── <span class="tree-dir">database/</span>
+    ├── <span class="tree-file py">init.sql</span>               <span class="tree-comment"># Schema migrations</span>
+    └── <span class="tree-dir">backups/</span>               <span class="tree-comment"># Auto-backup destination</span>
+</pre>
+    </div>
+  </div>
+
+  <!-- ===================== DOCKER COMPOSE PANEL ===================== -->
+  <div class="panel" id="tab-compose">
+
+    <div class="code-section">
+      <div class="code-label">docker-compose.yml</div>
+      <pre><span class="kw">version</span>: <span class="str">"3.9"</span>
+
+<span class="kw">services</span>:
+
+  <span class="cm"># ── NGINX REVERSE PROXY ────────────────────────</span>
+  <span class="var">nginx</span>:
+    build: <span class="str">./nginx</span>
+    ports:
+      - <span class="str">"80:80"</span>
+      - <span class="str">"443:443"</span>
+    depends_on:
+      - backend
+      - admin
+      - ui
+    networks:
+      - <span class="var">ear_net</span>
+    volumes:
+      - <span class="str">./nginx/nginx.conf:/etc/nginx/nginx.conf:ro</span>
+
+  <span class="cm"># ── USER INTERFACE (React) ──────────────────────</span>
+  <span class="var">ui</span>:
+    build: <span class="str">./ui</span>
+    environment:
+      - <span class="var">REACT_APP_API_URL</span>=<span class="str">/api</span>
+      - <span class="var">REACT_APP_WS_URL</span>=<span class="str">ws://localhost/ws</span>
+    networks:
+      - <span class="var">ear_net</span>
+
+  <span class="cm"># ── ML BACKEND ENGINE ───────────────────────────</span>
+  <span class="var">backend</span>:
+    build: <span class="str">./backend</span>
+    environment:
+      - <span class="var">DATABASE_URL</span>=<span class="str">postgresql://ear_user:${DB_PASS}@postgres:5432/ear_db</span>
+      - <span class="var">REDIS_URL</span>=<span class="str">redis://redis:6379</span>
+      - <span class="var">SECRET_KEY</span>=<span class="str">${SECRET_KEY}</span>
+      - <span class="var">CONF_THRESHOLD</span>=<span class="num">0.82</span>
+      - <span class="var">ENROLL_SAMPLES</span>=<span class="num">20</span>
+    volumes:
+      - <span class="str">./backend/model:/app/model:ro</span>  <span class="cm"># YOLO weights (read-only)</span>
+    depends_on:
+      postgres:
+        condition: <span class="str">service_healthy</span>
+      redis:
+        condition: <span class="str">service_started</span>
+    networks:
+      - <span class="var">ear_net</span>
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - capabilities: [<span class="str">gpu</span>]  <span class="cm"># Remove if no GPU</span>
+
+  <span class="cm"># ── ADMIN MODULE ────────────────────────────────</span>
+  <span class="var">admin</span>:
+    build: <span class="str">./admin</span>
+    environment:
+      - <span class="var">DATABASE_URL</span>=<span class="str">postgresql://ear_user:${DB_PASS}@postgres:5432/ear_db</span>
+      - <span class="var">ADMIN_SECRET</span>=<span class="str">${ADMIN_SECRET}</span>
+      - <span class="var">BACKUP_PATH</span>=<span class="str">/backups</span>
+    volumes:
+      - <span class="str">./database/backups:/backups</span>
+    depends_on:
+      - postgres
+    networks:
+      - <span class="var">ear_net</span>
+
+  <span class="cm"># ── POSTGRESQL ──────────────────────────────────</span>
+  <span class="var">postgres</span>:
+    image: <span class="str">postgres:15-alpine</span>
+    environment:
+      - <span class="var">POSTGRES_DB</span>=<span class="str">ear_db</span>
+      - <span class="var">POSTGRES_USER</span>=<span class="str">ear_user</span>
+      - <span class="var">POSTGRES_PASSWORD</span>=<span class="str">${DB_PASS}</span>
+    volumes:
+      - <span class="var">postgres_data</span>:/var/lib/postgresql/data
+      - <span class="str">./database/init.sql:/docker-entrypoint-initdb.d/init.sql</span>
+    healthcheck:
+      test: [<span class="str">"CMD-SHELL"</span>, <span class="str">"pg_isready -U ear_user -d ear_db"</span>]
+      interval: <span class="num">10</span>s
+      retries: <span class="num">5</span>
+    networks:
+      - <span class="var">ear_net</span>
+
+  <span class="cm"># ── REDIS ───────────────────────────────────────</span>
+  <span class="var">redis</span>:
+    image: <span class="str">redis:7-alpine</span>
+    command: redis-server --maxmemory 256mb --maxmemory-policy allkeys-lru
+    volumes:
+      - <span class="var">redis_data</span>:/data
+    networks:
+      - <span class="var">ear_net</span>
+
+<span class="kw">volumes</span>:
+  postgres_data:
+  redis_data:
+
+<span class="kw">networks</span>:
+  <span class="var">ear_net</span>:
+    driver: bridge
+<button class="copy-btn" onclick="copyCode(this)">copy</button></pre>
+    </div>
+
+    <div class="code-section">
+      <div class="code-label">.env (never commit to git)</div>
+      <pre><span class="cm"># Database</span>
+<span class="var">DB_PASS</span>=<span class="str">change_me_in_production_abc123</span>
+
+<span class="cm"># JWT Signing</span>
+<span class="var">SECRET_KEY</span>=<span class="str">super_secret_jwt_key_change_this</span>
+
+<span class="cm"># Admin module secret</span>
+<span class="var">ADMIN_SECRET</span>=<span class="str">admin_only_secret_key</span>
+<button class="copy-btn" onclick="copyCode(this)">copy</button></pre>
+    </div>
+
+    <div class="code-section">
+      <div class="code-label">database/init.sql — Production Schema</div>
+      <pre><span class="cm">-- Users table (replaces hardcoded access)</span>
+<span class="kw">CREATE TABLE</span> users (
+  id        <span class="fn">SERIAL PRIMARY KEY</span>,
+  username  <span class="fn">TEXT UNIQUE NOT NULL</span>,
+  password_hash <span class="fn">TEXT NOT NULL</span>,
+  role      <span class="fn">TEXT DEFAULT</span> <span class="str">'viewer'</span>,
+  created_at <span class="fn">TIMESTAMPTZ DEFAULT NOW</span>()
+);
+
+<span class="cm">-- Ear embeddings (replaces SQLite)</span>
+<span class="kw">CREATE TABLE</span> embeddings (
+  id         <span class="fn">SERIAL PRIMARY KEY</span>,
+  name       <span class="fn">TEXT NOT NULL</span>,
+  vector     <span class="fn">BYTEA NOT NULL</span>,
+  enrolled_by <span class="fn">TEXT</span>,
+  created_at <span class="fn">TIMESTAMPTZ DEFAULT NOW</span>()
+);
+
+<span class="cm">-- Recognition events log</span>
+<span class="kw">CREATE TABLE</span> recognition_events (
+  id         <span class="fn">SERIAL PRIMARY KEY</span>,
+  name       <span class="fn">TEXT NOT NULL</span>,
+  score      <span class="fn">FLOAT NOT NULL</span>,
+  recognized <span class="fn">BOOLEAN NOT NULL</span>,
+  timestamp  <span class="fn">TIMESTAMPTZ DEFAULT NOW</span>()
+);
+
+<span class="cm">-- Audit log for admin actions</span>
+<span class="kw">CREATE TABLE</span> audit_logs (
+  id        <span class="fn">SERIAL PRIMARY KEY</span>,
+  actor     <span class="fn">TEXT NOT NULL</span>,
+  action    <span class="fn">TEXT NOT NULL</span>,
+  detail    <span class="fn">TEXT</span>,
+  timestamp <span class="fn">TIMESTAMPTZ DEFAULT NOW</span>()
+);
+<button class="copy-btn" onclick="copyCode(this)">copy</button></pre>
+    </div>
+
+    <div class="code-section">
+      <div class="code-label">Quick Start Commands</div>
+      <pre><span class="cm"># 1. Copy your YOLO model weights</span>
+cp yolo_detector.pt backend/model/
+
+<span class="cm"># 2. Set your secrets</span>
+cp .env.example .env && nano .env
+
+<span class="cm"># 3. Build and launch all services</span>
+docker compose up --build -d
+
+<span class="cm"># 4. Check all containers are healthy</span>
+docker compose ps
+
+<span class="cm"># 5. View backend logs live</span>
+docker compose logs -f backend
+
+<span class="cm"># 6. Stop everything</span>
+docker compose down
+
+<span class="cm"># GPU support (if available)</span>
+docker compose --profile gpu up -d
+<button class="copy-btn" onclick="copyCode(this)">copy</button></pre>
+    </div>
+
+  </div>
+
+  <!-- ===================== CHECKLIST PANEL ===================== -->
+  <div class="panel" id="tab-checklist">
+
+    <div class="progress-label">
+      <span>Deployment Progress</span>
+      <span id="progress-text">0 / 18 complete</span>
+    </div>
+    <div class="progress-bar">
+      <div class="progress-fill" id="progress-fill" style="width: 0%"></div>
+    </div>
+
+    <div class="check-group">
+      <div class="check-group-title">🏗 Project Setup</div>
+      <div class="checklist">
+        <div class="check-item" onclick="toggleCheck(this)">
+          <div class="check-box"></div>
+          <div><div class="check-text">Create folder structure from File Structure tab</div><div class="check-sub">Copy backend code into backend/app/recognition.py and refactor</div></div>
+          <div class="check-tag tag-critical">CRITICAL</div>
+        </div>
+        <div class="check-item" onclick="toggleCheck(this)">
+          <div class="check-box"></div>
+          <div><div class="check-text">Copy yolo_detector.pt into backend/model/</div><div class="check-sub">This is your YOLO weights file — required for detection</div></div>
+          <div class="check-tag tag-critical">CRITICAL</div>
+        </div>
+        <div class="check-item" onclick="toggleCheck(this)">
+          <div class="check-box"></div>
+          <div><div class="check-text">Create .env file with strong passwords</div><div class="check-sub">Copy .env.example, set DB_PASS, SECRET_KEY, ADMIN_SECRET</div></div>
+          <div class="check-tag tag-critical">CRITICAL</div>
+        </div>
+        <div class="check-item" onclick="toggleCheck(this)">
+          <div class="check-box"></div>
+          <div><div class="check-text">Add .env and model/ to .gitignore</div><div class="check-sub">Never commit secrets or large binary files</div></div>
+          <div class="check-tag tag-critical">CRITICAL</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="check-group">
+      <div class="check-group-title">🧠 Backend Refactor</div>
+      <div class="checklist">
+        <div class="check-item" onclick="toggleCheck(this)">
+          <div class="check-box"></div>
+          <div><div class="check-text">Replace SQLite with PostgreSQL via SQLAlchemy</div><div class="check-sub">Use DATABASE_URL env var — remove hardcoded DB_PATH</div></div>
+          <div class="check-tag tag-critical">CRITICAL</div>
+        </div>
+        <div class="check-item" onclick="toggleCheck(this)">
+          <div class="check-box"></div>
+          <div><div class="check-text">Wrap ML logic in FastAPI (not cv2.VideoCapture loop)</div><div class="check-sub">Create POST /api/recognize and POST /api/enroll endpoints</div></div>
+          <div class="check-tag tag-critical">CRITICAL</div>
+        </div>
+        <div class="check-item" onclick="toggleCheck(this)">
+          <div class="check-box"></div>
+          <div><div class="check-text">Add WebSocket endpoint for real-time stream</div><div class="check-sub">ws:/backend:8000/ws/stream → push detection results to UI</div></div>
+          <div class="check-tag tag-high">HIGH</div>
+        </div>
+        <div class="check-item" onclick="toggleCheck(this)">
+          <div class="check-box"></div>
+          <div><div class="check-text">Add JWT authentication middleware</div><div class="check-sub">All routes except /health require valid token</div></div>
+          <div class="check-tag tag-high">HIGH</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="check-group">
+      <div class="check-group-title">🐳 Docker Configuration</div>
+      <div class="checklist">
+        <div class="check-item" onclick="toggleCheck(this)">
+          <div class="check-box"></div>
+          <div><div class="check-text">Write Dockerfiles for backend, admin, ui, nginx</div><div class="check-sub">Use multi-stage builds for ui (node build → nginx serve)</div></div>
+          <div class="check-tag tag-high">HIGH</div>
+        </div>
+        <div class="check-item" onclick="toggleCheck(this)">
+          <div class="check-box"></div>
+          <div><div class="check-text">Add healthchecks for postgres and backend</div><div class="check-sub">Use depends_on with condition: service_healthy</div></div>
+          <div class="check-tag tag-high">HIGH</div>
+        </div>
+        <div class="check-item" onclick="toggleCheck(this)">
+          <div class="check-box"></div>
+          <div><div class="check-text">Test docker compose up --build successfully</div><div class="check-sub">All 6 containers should be running: nginx, ui, backend, admin, postgres, redis</div></div>
+          <div class="check-tag tag-critical">CRITICAL</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="check-group">
+      <div class="check-group-title">🖥 User Interface</div>
+      <div class="checklist">
+        <div class="check-item" onclick="toggleCheck(this)">
+          <div class="check-box"></div>
+          <div><div class="check-text">Build Login page with JWT token handling</div><div class="check-sub">Store token in memory only (not localStorage)</div></div>
+          <div class="check-tag tag-high">HIGH</div>
+        </div>
+        <div class="check-item" onclick="toggleCheck(this)">
+          <div class="check-box"></div>
+          <div><div class="check-text">Build Dashboard with live WebSocket video feed</div><div class="check-sub">Overlay bounding boxes from WebSocket messages on canvas</div></div>
+          <div class="check-tag tag-high">HIGH</div>
+        </div>
+        <div class="check-item" onclick="toggleCheck(this)">
+          <div class="check-box"></div>
+          <div><div class="check-text">Build Enrollment flow (20-frame capture wizard)</div><div class="check-sub">Use browser webcam API, send frames to POST /api/enroll</div></div>
+          <div class="check-tag tag-med">MEDIUM</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="check-group">
+      <div class="check-group-title">🔐 Security & Production</div>
+      <div class="checklist">
+        <div class="check-item" onclick="toggleCheck(this)">
+          <div class="check-box"></div>
+          <div><div class="check-text">Configure Nginx rate limiting</div><div class="check-sub">10 req/s on /api/recognize, protect against brute force</div></div>
+          <div class="check-tag tag-high">HIGH</div>
+        </div>
+        <div class="check-item" onclick="toggleCheck(this)">
+          <div class="check-box"></div>
+          <div><div class="check-text">Block direct access to :8000 and :8001 externally</div><div class="check-sub">Only Nginx on :80/:443 should be publicly reachable</div></div>
+          <div class="check-tag tag-critical">CRITICAL</div>
+        </div>
+        <div class="check-item" onclick="toggleCheck(this)">
+          <div class="check-box"></div>
+          <div><div class="check-text">Enable automated PostgreSQL backups</div><div class="check-sub">Use admin /backup endpoint or cron job via pg_dump</div></div>
+          <div class="check-tag tag-med">MEDIUM</div>
+        </div>
+      </div>
+    </div>
+
+  </div>
+
+</div>
+
+<script>
+  function showTab(id) {
+    document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
+    document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+    document.getElementById('tab-' + id).classList.add('active');
+    event.target.classList.add('active');
+  }
+
+  function toggleLayer(el) {
+    const target = el.closest('.layer');
+    target.classList.toggle('open');
+  }
+
+  function toggleCheck(el) {
+    el.classList.toggle('done');
+    el.querySelector('.check-box').textContent = el.classList.contains('done') ? '✓' : '';
+    updateProgress();
+  }
+
+  function updateProgress() {
+    const total = document.querySelectorAll('.check-item').length;
+    const done = document.querySelectorAll('.check-item.done').length;
+    const pct = Math.round((done / total) * 100);
+    document.getElementById('progress-fill').style.width = pct + '%';
+    document.getElementById('progress-text').textContent = done + ' / ' + total + ' complete';
+  }
+
+  function copyCode(btn) {
+    const code = btn.parentElement.textContent.replace('copy', '').trim();
+    navigator.clipboard.writeText(code).then(() => {
+      btn.textContent = 'copied!';
+      setTimeout(() => btn.textContent = 'copy', 2000);
+    });
+  }
+
+  updateProgress();
+</script>
+</body>
+</html>
